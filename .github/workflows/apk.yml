@@ -16,10 +16,87 @@ jobs:
           gradle-version: '8.7'
       - name: Proje dosyalarini hazirla
         run: |
-          mkdir -p app/src/main/java/com/example/jarvis
-          cp MainActivity*.kt app/src/main/java/com/example/jarvis/MainActivity.kt
-          cp AndroidManifest*.xml app/src/main/AndroidManifest.xml
-          sed -i 's/android:label="[^"]*"/android:label="Kuzgun"/' app/src/main/AndroidManifest.xml
+          D=app/src/main/java/com/example/jarvis
+          M=app/src/main/AndroidManifest.xml
+          mkdir -p $D
+          cp MainActivity*.kt $D/MainActivity.kt
+          cp AndroidManifest*.xml $M
+          sed -i 's/android:label="[^"]*"/android:label="Kuzgun"/' $M
+          sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET" />\n    <application|' $M
+          sed -i 's/private fun soyle/fun soyle/' $D/MainActivity.kt
+          sed -i 's/else -> soyle("Anlamadım.*/else -> yapayZeka(k)/' $D/MainActivity.kt
+          sed -i 's/"tarih" in k ||/"bugünün tarihi" in k ||/' $D/MainActivity.kt
+          cat > $D/YapayZeka.kt <<'EOF'
+          package com.example.jarvis
+
+          import android.app.AlertDialog
+          import android.widget.EditText
+          import org.json.JSONArray
+          import org.json.JSONObject
+          import java.net.HttpURLConnection
+          import java.net.URL
+
+          private val gecmis = JSONArray()
+
+          private fun mesaj(rol: String, metin: String) = JSONObject()
+              .put("role", rol)
+              .put("parts", JSONArray().put(JSONObject().put("text", metin)))
+
+          fun MainActivity.yapayZeka(soru: String) {
+              val ayar = getSharedPreferences("ayar", 0)
+              val anahtar = ayar.getString("anahtar", "") ?: ""
+              if (anahtar.isEmpty()) {
+                  val kutu = EditText(this)
+                  AlertDialog.Builder(this)
+                      .setTitle("Gemini API anahtarını yapıştır")
+                      .setView(kutu)
+                      .setPositiveButton("Kaydet") { _, _ ->
+                          ayar.edit().putString("anahtar", kutu.text.toString().trim()).apply()
+                          yapayZeka(soru)
+                      }
+                      .show()
+                  return
+              }
+              soyle("Düşünüyorum")
+              val sorulan = mesaj("user", soru)
+              val govde = JSONObject()
+                  .put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text",
+                      "Senin adın Kuzgun. Türkçe konuşan samimi bir sesli asistansın. Kısa cevap ver, emoji ve işaret kullanma."))))
+                  .put("contents", JSONArray(gecmis.toString()).put(sorulan))
+                  .toString()
+              Thread {
+                  try {
+                      val b = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent")
+                          .openConnection() as HttpURLConnection
+                      b.requestMethod = "POST"
+                      b.connectTimeout = 15000
+                      b.readTimeout = 30000
+                      b.doOutput = true
+                      b.setRequestProperty("Content-Type", "application/json")
+                      b.setRequestProperty("x-goog-api-key", anahtar)
+                      b.outputStream.use { it.write(govde.toByteArray()) }
+                      val kod = b.responseCode
+                      if (kod != 200) {
+                          val hata = b.errorStream?.bufferedReader()?.readText() ?: ""
+                          if (kod == 401 || kod == 403 || "API key" in hata) ayar.edit().remove("anahtar").apply()
+                          runOnUiThread { soyle("Yapay zekaya bağlanamadım, hata $kod") }
+                      } else {
+                          val cevap = JSONObject(b.inputStream.bufferedReader().readText())
+                              .getJSONArray("candidates").getJSONObject(0)
+                              .getJSONObject("content").getJSONArray("parts")
+                              .getJSONObject(0).getString("text")
+                          runOnUiThread {
+                              gecmis.put(sorulan).put(mesaj("model", cevap))
+                              while (gecmis.length() > 10) gecmis.remove(0)
+                              soyle(cevap)
+                          }
+                      }
+                  } catch (e: Exception) {
+                      runOnUiThread { soyle("İnternet bağlantısını kontrol et") }
+                  }
+              }.start()
+          }
+          EOF
           cat > settings.gradle <<'EOF'
           pluginManagement {
               repositories { google(); mavenCentral(); gradlePluginPortal() }
@@ -47,8 +124,8 @@ jobs:
                   applicationId 'com.example.jarvis'
                   minSdk 26
                   targetSdk 34
-                  versionCode 1
-                  versionName '1.0'
+                  versionCode 2
+                  versionName '2.0'
               }
               compileOptions {
                   sourceCompatibility JavaVersion.VERSION_17
